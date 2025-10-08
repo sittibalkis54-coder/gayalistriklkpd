@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulasi WebAR - Gaya Listrik</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #f0f4f8; /* Latar belakang lembut untuk mode non-AR */
+        }
+        #info-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            z-index: 100;
+            padding: 1rem;
+            color: #1e293b;
+            text-align: center;
+        }
+        #controls-container {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background-color: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(10px);
+            border-top: 1px solid #e2e8f0;
+            padding: 1rem 1.5rem 1.5rem 1.5rem;
+            box-sizing: border-box;
+            z-index: 100;
+        }
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }
+        .slider-label {
+            font-weight: 500;
+            width: 80px;
+            font-size: 0.9rem;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            background: #cbd5e1;
+            border-radius: 5px;
+            outline: none;
+            opacity: 0.7;
+            transition: opacity .2s;
+        }
+        input[type="range"]:hover {
+            opacity: 1;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            background: #3b82f6;
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 5px rgba(0,0,0,0.2);
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            background: #3b82f6;
+            cursor: pointer;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 5px rgba(0,0,0,0.2);
+        }
+        .charge-value {
+            font-weight: 700;
+            min-width: 70px;
+            text-align: right;
+            color: #3b82f6;
+        }
+        canvas {
+            display: block;
+        }
+        .label {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.6);
+            color: white;
+            padding: 4px 8px;
+            border-radius: 5px;
+            font-size: 14px;
+            pointer-events: none; /* Supaya tidak mengganggu interaksi drag */
+            transform: translateX(-50%) translateY(-50%);
+            white-space: nowrap;
+        }
+        #force-label {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: #1e293b;
+            background: rgba(255, 255, 255, 0.7);
+            padding: 8px 16px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Kontainer untuk menampilkan informasi gaya dan jarak -->
+    <div id="info-container">
+        <h1 class="text-2xl font-bold">Simulasi Gaya Coulomb</h1>
+        <p class="text-sm">Geser muatan untuk mengubah jarak, gunakan slider untuk mengubah muatan.</p>
+    </div>
+
+    <!-- Label-label yang akan diposisikan di atas canvas -->
+    <div id="q1-label" class="label"></div>
+    <div id="q2-label" class="label"></div>
+    <div id="distance-label" class="label"></div>
+    <div id="force-label" class="label">F = 0.0 N</div>
+
+    <!-- Kontainer untuk slider dan tombol kontrol -->
+    <div id="controls-container" class="shadow-lg rounded-t-2xl">
+        <div class="slider-container">
+            <span class="slider-label" style="color: #ef4444;">Muatan q₁</span>
+            <input type="range" id="q1-slider" min="-10" max="10" value="5" step="0.5">
+            <span id="q1-value" class="charge-value">5.0 μC</span>
+        </div>
+        <div class="slider-container">
+            <span class="slider-label" style="color: #3b82f6;">Muatan q₂</span>
+            <input type="range" id="q2-slider" min="-10" max="10" value="-5" step="0.5">
+            <span id="q2-value" class="charge-value">-5.0 μC</span>
+        </div>
+        <button id="reset-button" class="w-full bg-slate-600 hover:bg-slate-700 text-white font-bold py-2 px-4 rounded-lg transition-colors mt-2">
+            Reset Simulasi
+        </button>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Variabel Global dan Konstanta ---
+        let scene, camera, renderer;
+        let charge1, charge2;
+        let forceArrow1, forceArrow2;
+        let distanceLine;
+
+        const k = 9e9; // Konstanta Coulomb
+        const chargeScaleFactor = 1e-6; // microCoulombs to Coulombs
+        const distanceScaleFactor = 0.01; // cm to meters
+        const forceDisplayScale = 0.2; // Skala visual untuk panah gaya
+        const initialDistance = 10; // dalam cm
+
+        const q1Slider = document.getElementById('q1-slider');
+        const q2Slider = document.getElementById('q2-slider');
+        const q1ValueLabel = document.getElementById('q1-value');
+        const q2ValueLabel = document.getElementById('q2-value');
+        const resetButton = document.getElementById('reset-button');
+        
+        const labelQ1 = document.getElementById('q1-label');
+        const labelQ2 = document.getElementById('q2-label');
+        const labelDist = document.getElementById('distance-label');
+        const labelForce = document.getElementById('force-label');
+
+        let isDragging = false;
+        const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        // --- Fungsi Utama ---
+        init();
+        animate();
+
+        function init() {
+            // Setup Scene
+            scene = new THREE.Scene();
+            
+            // Setup Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 15;
+
+            // Setup Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            // Setup Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(5, 10, 7.5);
+            scene.add(directionalLight);
+
+            // Membuat muatan
+            const sphereGeometry = new THREE.SphereGeometry(0.5, 32, 32);
+            const material1 = new THREE.MeshStandardMaterial({ color: 0xef4444 }); // Merah
+            const material2 = new THREE.MeshStandardMaterial({ color: 0x3b82f6 }); // Biru
+            
+            charge1 = new THREE.Mesh(sphereGeometry, material1);
+            charge2 = new THREE.Mesh(sphereGeometry, material2);
+
+            charge1.position.x = -initialDistance / 2 / 2; // Dibagi 2 lagi untuk skala visual
+            charge2.position.x = initialDistance / 2 / 2;
+
+            scene.add(charge1);
+            scene.add(charge2);
+            
+            // Membuat panah gaya
+            forceArrow1 = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), charge1.position, 1, 0xffff00);
+            forceArrow2 = new THREE.ArrowHelper(new THREE.Vector3(-1, 0, 0), charge2.position, 1, 0xffff00);
+            scene.add(forceArrow1);
+            scene.add(forceArrow2);
+
+            // Event Listeners
+            window.addEventListener('resize', onWindowResize, false);
+            renderer.domElement.addEventListener('pointerdown', onPointerDown, false);
+            renderer.domElement.addEventListener('pointermove', onPointerMove, false);
+            renderer.domElement.addEventListener('pointerup', onPointerUp, false);
+
+            q1Slider.addEventListener('input', updateSystem);
+            q2Slider.addEventListener('input', updateSystem);
+            resetButton.addEventListener('click', resetSimulation);
+            
+            updateSystem();
+        }
+        
+        // --- Fungsi Update & Kalkulasi ---
+        
+        function updateSystem() {
+            const q1 = parseFloat(q1Slider.value);
+            const q2 = parseFloat(q2Slider.value);
+            
+            // Update label nilai slider
+            q1ValueLabel.textContent = `${q1.toFixed(1)} μC`;
+            q2ValueLabel.textContent = `${q2.toFixed(1)} μC`;
+            
+            // Update ukuran visual muatan
+            const minScale = 0.8;
+            const maxScale = 1.5;
+            charge1.scale.setScalar(minScale + (Math.abs(q1) / 10) * (maxScale - minScale));
+            charge2.scale.setScalar(minScale + (Math.abs(q2) / 10) * (maxScale - minScale));
+
+            // Hitung gaya
+            const rVec = new THREE.Vector3().subVectors(charge2.position, charge1.position);
+            const r = rVec.length() * 2; // Kali 2 untuk menyesuaikan skala visual
+            const rMeters = r * distanceScaleFactor;
+            
+            if (rMeters === 0) return;
+            
+            const q1Coulombs = q1 * chargeScaleFactor;
+            const q2Coulombs = q2 * chargeScaleFactor;
+            
+            const forceMagnitude = k * Math.abs(q1Coulombs * q2Coulombs) / (rMeters * rMeters);
+            
+            // Update panah gaya
+            const direction = rVec.normalize();
+            const isRepulsive = q1 * q2 > 0;
+            
+            if (isRepulsive) {
+                forceArrow1.setDirection(direction.clone().negate());
+                forceArrow2.setDirection(direction.clone());
+            } else {
+                forceArrow1.setDirection(direction.clone());
+                forceArrow2.setDirection(direction.clone().negate());
+            }
+
+            forceArrow1.position.copy(charge1.position);
+            forceArrow2.position.copy(charge2.position);
+            
+            const arrowLength = Math.min(forceMagnitude * forceDisplayScale, r-0.5); // Batasi panjang panah
+            forceArrow1.setLength(arrowLength);
+            forceArrow2.setLength(arrowLength);
+            
+            // Update Label Teks
+            labelForce.textContent = `F = ${forceMagnitude.toFixed(2)} N`;
+        }
+
+        function updateLabels() {
+            const tempV = new THREE.Vector3();
+
+            // Update label muatan 1
+            charge1.updateWorldMatrix(true, false);
+            tempV.setFromMatrixPosition(charge1.matrixWorld).project(camera);
+            const x1 = (tempV.x * .5 + .5) * renderer.domElement.clientWidth;
+            const y1 = (tempV.y * -.5 + .5) * renderer.domElement.clientHeight;
+            labelQ1.style.transform = `translate(-50%, -50%) translate(${x1}px, ${y1-40}px)`;
+            labelQ1.textContent = `q₁ = ${parseFloat(q1Slider.value).toFixed(1)} μC`;
+
+            // Update label muatan 2
+            charge2.updateWorldMatrix(true, false);
+            tempV.setFromMatrixPosition(charge2.matrixWorld).project(camera);
+            const x2 = (tempV.x * .5 + .5) * renderer.domElement.clientWidth;
+            const y2 = (tempV.y * -.5 + .5) * renderer.domElement.clientHeight;
+            labelQ2.style.transform = `translate(-50%, -50%) translate(${x2}px, ${y2-40}px)`;
+            labelQ2.textContent = `q₂ = ${parseFloat(q2Slider.value).toFixed(1)} μC`;
+            
+            // Update label jarak dan gaya
+            const midPoint = new THREE.Vector3().addVectors(charge1.position, charge2.position).multiplyScalar(0.5);
+            tempV.copy(midPoint).project(camera);
+            const xMid = (tempV.x * .5 + .5) * renderer.domElement.clientWidth;
+            const yMid = (tempV.y * -.5 + .5) * renderer.domElement.clientHeight;
+            labelDist.style.transform = `translate(-50%, -50%) translate(${xMid}px, ${yMid}px)`;
+            
+            const distance = (charge1.position.distanceTo(charge2.position)) * 2;
+            labelDist.textContent = `r = ${distance.toFixed(1)} cm`;
+            
+            labelForce.style.top = '100px';
+            labelForce.style.left = '50%';
+            labelForce.style.transform = 'translateX(-50%)';
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateSystem();
+            updateLabels();
+            renderer.render(scene, camera);
+        }
+
+        // --- Fungsi Event Handler ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function resetSimulation() {
+            q1Slider.value = 5;
+            q2Slider.value = -5;
+            charge1.position.x = -initialDistance / 4;
+            charge2.position.x = initialDistance / 4;
+            updateSystem();
+        }
+
+        function onPointerDown(event) {
+            isDragging = true;
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            // Hanya periksa interaksi dengan charge2 untuk disederhanakan
+            const intersects = raycaster.intersectObject(charge2);
+            if (intersects.length > 0) {
+                 isDragging = true;
+            } else {
+                 isDragging = false;
+            }
+        }
+
+        function onPointerMove(event) {
+            if (!isDragging) return;
+            
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            
+            const intersectPoint = new THREE.Vector3();
+            raycaster.ray.intersectPlane(dragPlane, intersectPoint);
+            
+            // Batasi pergerakan agar tidak melewati muatan lain
+            if (intersectPoint.x > charge1.position.x + 1.0) { // 1.0 adalah diameter bola
+                 charge2.position.x = intersectPoint.x;
+            }
+        }
+
+        function onPointerUp() {
+            isDragging = false;
+        }
+
+    </script>
+</body>
+</html>
+
